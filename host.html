@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>MIST Host – Set Attendance Zone</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      max-width: 480px;
+      margin: 0 auto;
+      padding: 16px;
+      background: #f5f5f5;
+    }
+    h1 {
+      font-size: 1.4rem;
+      text-align: center;
+      margin-bottom: 12px;
+    }
+    .card {
+      background: #fff;
+      border-radius: 10px;
+      padding: 16px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.08);
+      border: 1px solid #e0e0e0;
+    }
+    label {
+      display: block;
+      margin-top: 8px;
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+    input, button, textarea {
+      width: 100%;
+      padding: 8px;
+      margin-top: 4px;
+      border-radius: 6px;
+      border: 1px solid #ccc;
+      font-size: 0.9rem;
+      box-sizing: border-box;
+    }
+    textarea {
+      min-height: 70px;
+      resize: vertical;
+    }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .btn-primary {
+      background: #1a73e8;
+      color: white;
+      border: none;
+      margin-top: 12px;
+    }
+    .status {
+      margin-top: 10px;
+      padding: 9px;
+      border-radius: 6px;
+      font-size: 0.86rem;
+      white-space: pre-line;
+    }
+    .status.info {
+      background: #e3f2fd;
+      color: #0d47a1;
+    }
+    .status.success {
+      background: #e8f5e9;
+      color: #1b5e20;
+    }
+    .status.error {
+      background: #ffebee;
+      color: #b71c1c;
+    }
+    .meta {
+      margin-top: 6px;
+      font-size: 0.8rem;
+      color: #444;
+    }
+    .copy-btn {
+      background: #fff;
+      color: #1a73e8;
+      border: 1px solid #1a73e8;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>MIST – Host Attendance</h1>
+
+  <div class="card">
+    <label for="hostName">Host / Teacher Name</label>
+    <input id="hostName" placeholder="e.g. Dr. Rahman">
+
+    <label for="hostCourse">Course</label>
+    <input id="hostCourse" placeholder="e.g. EEE-201 Section A">
+
+    <label for="radius">Radius (meters)</label>
+    <input id="radius" type="number" min="5" max="200" value="30">
+
+    <label for="expires">Link Expiration (minutes)</label>
+    <input id="expires" type="number" min="1" max="120" value="10">
+
+    <button id="startBtn" class="btn-primary">Start Session (Use My Location)</button>
+
+    <div id="status" class="status info">
+      Fill in fields then press Start Session inside the classroom.
+    </div>
+
+    <div id="meta" class="meta"></div>
+
+    <label for="studentLink">Student link (share with students)</label>
+    <textarea id="studentLink" readonly></textarea>
+    <button id="copyBtn" class="copy-btn">Copy Link</button>
+  </div>
+
+  <script>
+    const statusBox = document.getElementById("status");
+    const metaBox   = document.getElementById("meta");
+    const startBtn  = document.getElementById("startBtn");
+    const linkBox   = document.getElementById("studentLink");
+    const copyBtn   = document.getElementById("copyBtn");
+
+    const setStatus = (msg, type="info") => {
+      statusBox.textContent = msg;
+      statusBox.className   = "status " + type;
+    };
+
+    function randomSessionId(len = 8) {
+      const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+      let s = "";
+      for (let i = 0; i < len; i++) {
+        s += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+      return s;
+    }
+
+    startBtn.addEventListener("click", () => {
+      const name   = document.getElementById("hostName").value.trim();
+      const course = document.getElementById("hostCourse").value.trim();
+      const radius = parseFloat(document.getElementById("radius").value);
+      const expMin = parseInt(document.getElementById("expires").value, 10);
+
+      if (!name || !course) {
+        setStatus("Enter host name and course.", "error");
+        return;
+      }
+      if (isNaN(radius) || radius < 5 || radius > 200) {
+        setStatus("Radius must be 5–200 meters.", "error");
+        return;
+      }
+      if (isNaN(expMin) || expMin < 1 || expMin > 120) {
+        setStatus("Expiration must be 1–120 minutes.", "error");
+        return;
+      }
+
+      if (!("geolocation" in navigator)) {
+        setStatus("Geolocation not supported.", "error");
+        return;
+      }
+
+      setStatus("Getting your location…", "info");
+      startBtn.disabled = true;
+
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          const acc = pos.coords.accuracy;
+          const session = randomSessionId();
+          const expires = Date.now() + (expMin * 60000);
+
+          // Build student link
+          const base = window.location.origin + 
+                       window.location.pathname.replace("host.html", "student.html");
+
+          const url = new URL(base);
+          url.searchParams.set("course",  course);
+          url.searchParams.set("lat",     lat.toString());
+          url.searchParams.set("lng",     lng.toString());
+          url.searchParams.set("radius",  radius.toString());
+          url.searchParams.set("session", session);
+          url.searchParams.set("expires", expires.toString());
+
+          linkBox.value = url.toString();
+
+          metaBox.innerHTML =
+            `Host: ${name}<br>` +
+            `Course: ${course}<br>` +
+            `Session: ${session}<br>` +
+            `Radius: ${radius} m<br>` +
+            `Expires: ${new Date(expires).toLocaleTimeString()}<br>` +
+            `Location: ${lat.toFixed(6)}, ${lng.toFixed(6)} (±${acc.toFixed(0)} m)`;
+
+          setStatus("✔️ Session created. Share link with students.", "success");
+          startBtn.disabled = false;
+        },
+        (err) => {
+          setStatus("Location error: " + err.message, "error");
+          startBtn.disabled = false;
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 15000,
+          maximumAge: 0
+        }
+      );
+    });
+
+    copyBtn.addEventListener("click", async () => {
+      const text = linkBox.value.trim();
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        alert("Link copied!");
+      } catch {
+        alert("Copy failed. Select manually.");
+      }
+    });
+  </script>
+</body>
+</html>

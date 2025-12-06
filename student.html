@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>MIST Student – Check In</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      max-width: 480px;
+      margin: 0 auto;
+      padding: 16px;
+      background: #f5f5f5;
+    }
+    h1 {
+      font-size: 1.4rem;
+      text-align: center;
+      margin-bottom: 12px;
+    }
+    .card {
+      background: white;
+      border-radius: 10px;
+      padding: 16px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.08);
+      border: 1px solid #e0e0e0;
+    }
+    label {
+      display: block;
+      margin-top: 8px;
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+    input, button {
+      width: 100%;
+      padding: 8px;
+      margin-top: 4px;
+      border-radius: 6px;
+      border: 1px solid #ccc;
+      font-size: 0.9rem;
+      box-sizing: border-box;
+    }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .btn-primary {
+      background: #1a73e8;
+      color: white;
+      border: none;
+      margin-top: 12px;
+    }
+    .btn-primary:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .status {
+      margin-top: 10px;
+      padding: 9px;
+      border-radius: 6px;
+      font-size: 0.86rem;
+      white-space: pre-line;
+    }
+    .status.info {
+      background: #e3f2fd;
+      color: #0d47a1;
+    }
+    .status.success {
+      background: #e8f5e9;
+      color: #1b5e20;
+    }
+    .status.error {
+      background: #ffebee;
+      color: #b71c1c;
+    }
+    .meta {
+      margin-top: 6px;
+      font-size: 0.8rem;
+      color: #444;
+    }
+    small {
+      font-size: 0.75rem;
+      color: #666;
+    }
+  </style>
+</head>
+<body>
+  <h1>MIST – Student Check In</h1>
+
+  <div class="card">
+    <div id="sessionInfo" class="meta"></div>
+
+    <label for="studentName">Student Name</label>
+    <input id="studentName" placeholder="Enter your name">
+
+    <label for="studentId">Student ID / Roll</label>
+    <input id="studentId" placeholder="e.g. 2021-EEE-123">
+
+    <button id="checkBtn" class="btn-primary">
+      Tap to Check In (GPS)
+    </button>
+
+    <div id="status" class="status info">
+      This page must be opened from the teacher's link. Then, tap the button and allow location.
+    </div>
+
+    <div id="meta" class="meta"></div>
+  </div>
+
+  <small>
+    Prototype: Attendance is shown on screen and logged to a Google Sheet.
+  </small>
+
+  <script>
+    const statusBox   = document.getElementById("status");
+    const metaBox     = document.getElementById("meta");
+    const checkBtn    = document.getElementById("checkBtn");
+    const sessionInfo = document.getElementById("sessionInfo");
+
+    // 🔗 Your bound Apps Script URL
+    const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbytjtmYOQrQzaQHNyVi0ZeQTxa0UamM28Fz3Yf0mhciSUKcAeixhRZVzG3WbWEhXsIq/exec";
+
+    function setStatus(text, type = "info") {
+      statusBox.textContent = text;
+      statusBox.className = "status " + type;
+    }
+
+    function distanceInMeters(lat1, lon1, lat2, lon2) {
+      const toRad = deg => deg * Math.PI / 180;
+      const R = 6371000;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+
+    // Read session data from URL
+    const params    = new URLSearchParams(window.location.search);
+    const course    = params.get("course");
+    const hostLat   = parseFloat(params.get("lat"));
+    const hostLng   = parseFloat(params.get("lng"));
+    const radius    = parseFloat(params.get("radius"));
+    const sessionId = params.get("session");
+    const expires   = parseInt(params.get("expires"), 10);
+
+    // Auto-fill name/roll from this device
+    document.getElementById("studentName").value =
+      localStorage.getItem("mistStudentName") || "";
+    document.getElementById("studentId").value =
+      localStorage.getItem("mistStudentId") || "";
+
+    // Show session info
+    if (!course || isNaN(hostLat) || isNaN(hostLng) || isNaN(radius) || !sessionId) {
+      setStatus("Invalid or missing session link. Please ask your teacher for a valid link.", "error");
+      checkBtn.disabled = true;
+      sessionInfo.textContent = "";
+    } else {
+      let extra = "";
+      if (!isNaN(expires)) {
+        const expDate = new Date(expires);
+        extra = `<br>Expires at: ${expDate.toLocaleTimeString()}`;
+      }
+      sessionInfo.innerHTML =
+        `Course: ${course}<br>` +
+        `Session ID: ${sessionId}<br>` +
+        `Radius: ${radius} m` +
+        extra;
+    }
+
+    // Block if already expired
+    if (!isNaN(expires) && Date.now() > expires) {
+      setStatus("⛔ Attendance link expired. Ask your teacher for a new one.", "error");
+      checkBtn.disabled = true;
+    }
+
+    checkBtn.addEventListener("click", () => {
+      const name = document.getElementById("studentName").value.trim();
+      const id   = document.getElementById("studentId").value.trim();
+
+      if (!name || !id) {
+        setStatus("Please fill in your name and ID.", "error");
+        return;
+      }
+
+      // Save on this device for next time
+      localStorage.setItem("mistStudentName", name);
+      localStorage.setItem("mistStudentId", id);
+
+      if (!("geolocation" in navigator)) {
+        setStatus("Geolocation is not supported on this device.", "error");
+        return;
+      }
+
+      if (!course || isNaN(hostLat) || isNaN(hostLng) || isNaN(radius)) {
+        setStatus("Session data missing in link. Ask your teacher to share a correct link.", "error");
+        return;
+      }
+
+      // Re-check expiry just before GPS
+      if (!isNaN(expires) && Date.now() > expires) {
+        setStatus("⛔ Attendance link expired. Ask your teacher for a new one.", "error");
+        checkBtn.disabled = true;
+        return;
+      }
+
+      setStatus("Getting your location… Please allow access.", "info");
+      checkBtn.disabled = true;
+
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat  = pos.coords.latitude;
+          const lng  = pos.coords.longitude;
+          const acc  = pos.coords.accuracy;
+          const dist = distanceInMeters(lat, lng, hostLat, hostLng);
+          const now  = new Date();
+
+          metaBox.innerHTML =
+            `Your position: ${lat.toFixed(6)}, ${lng.toFixed(6)}<br>` +
+            `Class position: ${hostLat.toFixed(6)}, ${hostLng.toFixed(6)}<br>` +
+            `Distance: ${dist.toFixed(2)} m (allowed: ${radius} m)<br>` +
+            `GPS accuracy: ±${acc.toFixed(0)} m<br>` +
+            `Time: ${now.toLocaleTimeString()}`;
+
+          if (dist <= radius) {
+            setStatus(`✅ Attendance logged.`, "success");
+
+            // Send attendance to Google Sheet
+            fetch(SCRIPT_URL, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                sessionId:      sessionId,
+                course:         course,
+                studentName:    name,
+                studentId:      id,
+                distanceMeters: dist,
+                accuracy:       acc,
+                userAgent:      navigator.userAgent
+              })
+            }).catch(err => {
+              console.error("Logging failed:", err);
+            });
+
+          } else {
+            setStatus(
+              `❌ Attendance FAILED.\n` +
+              `You are too far from the classroom.\nDistance: ${dist.toFixed(1)} m (allowed: ${radius} m).`,
+              "error"
+            );
+          }
+
+          checkBtn.disabled = false;
+        },
+        (err) => {
+          let msg = "Unable to get location.";
+          if (err.code === err.PERMISSION_DENIED) {
+            msg = "Location permission denied. Please allow access to check in.";
+          } else {
+            msg = "GPS error: " + err.message;
+          }
+          setStatus(msg, "error");
+          checkBtn.disabled = false;
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 15000,
+          maximumAge: 0
+        }
+      );
+    });
+  </script>
+</body>
+</html>
